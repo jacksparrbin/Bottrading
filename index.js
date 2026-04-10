@@ -10,7 +10,7 @@ const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN);
 // Kết nối module Telegram với bot instance duy nhất (FIX: Không tạo 2 instance)
 telegram.init(bot);
 
-const riskManager = require('./services/risk');
+const { adjustTPSL } = require('./services/adjustSignal');
 
 /**
  * Hàm phân tích Hội tụ (Chấp nhận quét CHÍNH XÁC 1 MÃ + 1 KHUNG)
@@ -30,10 +30,10 @@ async function performMarketAnalysis(targetSym = null, targetTF = null) {
             console.log(`📡 [AI ${snap.timeframe}] Triệu tập Hội đồng cho ${snap.symbol} (${snap.timeframe})...`);
             const rawSignal = await runConsensus(snap);
             
-            // TÍNH TOÁN RỦI RO CHI TIẾT
-            const finalSignal = riskManager.calculateFinalSignal(rawSignal, snap.data.price);
+            // HIỆU CHỈNH TỶ LỆ 1:1.2
+            const adjustedSignal = adjustTPSL(rawSignal, snap.data.price);
             
-            await telegram.sendSignalNotification(snap.symbol, `🔭 SOI KÈO KHUNG ${snap.timeframe.toUpperCase()}`, finalSignal, snap.timeframe);
+            await telegram.sendSignalNotification(snap.symbol, `🔭 SOI KÈO KHUNG ${snap.timeframe.toUpperCase()}`, adjustedSignal, snap.timeframe);
         }
     } catch (e) {
         console.error("❌ LỖI TRONG CHU KỲ QUÉT:", e.message);

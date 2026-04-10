@@ -39,22 +39,20 @@ async function sendSignalNotification(symbol, status, signal, timeframe = "N/A")
         return await bot.telegram.sendMessage(chatId, msg, { parse_mode: 'HTML' });
     }
 
-    let message = `
+    const message = `
 ${emoji} <b>${symbol} ${timeframe.toUpperCase()}</b> ${direction} ${emoji}
 
-📍 <b>Entry (Grok)</b>: <code>${signal.finalEntry || 'Market Price'}</code>
-🎯 <b>Take Profit</b>: <code>${signal.finalTP}</code>
-🛑 <b>Stop Loss</b>: <code>${signal.finalSL}</code>
+📍 <b>Entry:</b> <code>${signal.finalEntry || 'Market'}</code>
+📈 <b>TP:</b> <code>${signal.finalTP}</code>
+🛑 <b>SL:</b> <code>${signal.finalSL}</code>
+⚖️ <b>TP:SL Ratio:</b> <code>${signal.rrRatio || '1 : 1.2'}</code>
 
-💰 <b>Position Size</b>: <code>${signal.positionSizeUSDT} USDT</code> (Lev ${signal.leverage}x)
-📊 <b>Risk</b>: <code>${signal.riskPercent}%</code>
-🔍 <b>Lý do</b>: <i>${escapeHTML(signal.reason || signal.type)}</i>
+🔍 <b>Lý do:</b> <i>${escapeHTML(signal.reason || signal.type)}</i>
 
 ${signal.experts ? signal.experts.map(e => `👤 <b>${e.name}:</b> ${escapeHTML(e.action)}`).join('\n') : ''}
 
 ⏱ <i>${new Date().toLocaleString('vi-VN')}</i>
-
-#${symbol.replace(/[^a-zA-Z]/g, '')} #Futures #AISniper
+#${symbol.replace(/[^a-zA-Z0-9]/g,'')} #Futures
     `.trim();
 
     try {

@@ -2,7 +2,7 @@ const WebSocket = require('ws');
 const { getMarketSnapshot } = require('../services/market');
 const { runConsensus } = require('../services/ai_experts');
 const telegram = require('../services/telegram');
-const riskManager = require('../services/risk');
+const { adjustTPSL } = require('../services/adjustSignal');
 
 class WSHandler {
     constructor() {
@@ -66,8 +66,8 @@ class WSHandler {
                 for (const snap of snapshots) {
                     console.log(`🤖 Triệu tập Hội đồng cho REAL-TIME ${snap.symbol} (${snap.timeframe})...`);
                     const rawSignal = await runConsensus(snap);
-                    const finalSignal = riskManager.calculateFinalSignal(rawSignal, snap.data.price);
-                    await telegram.sendSignalNotification(snap.symbol, `🔴 LIVE REAL-TIME ${timeframe.toUpperCase()}`, finalSignal, snap.timeframe);
+                    const adjustedSignal = adjustTPSL(rawSignal, snap.data.price);
+                    await telegram.sendSignalNotification(snap.symbol, `🔴 LIVE REAL-TIME ${timeframe.toUpperCase()}`, adjustedSignal, snap.timeframe);
                 }
 
                 // Giải phóng khóa cho mã này
