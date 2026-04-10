@@ -1,10 +1,16 @@
 const { getMarketSnapshot } = require('./services/market');
 const { runConsensus } = require('./services/ai_experts');
-const { sendSignalNotification } = require('./services/telegram');
+const telegram = require('./services/telegram');
 const { Telegraf } = require('telegraf');
+const WSHandler = require('./utils/wsHandler');
 require('dotenv').config();
 
 const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN);
+
+// Kết nối module Telegram với bot instance duy nhất (FIX: Không tạo 2 instance)
+telegram.init(bot);
+
+const riskManager = require('./services/risk');
 
 /**
  * Hàm phân tích Hội tụ (Chấp nhận quét CHÍNH XÁC 1 MÃ + 1 KHUNG)
@@ -22,8 +28,12 @@ async function performMarketAnalysis(targetSym = null, targetTF = null) {
 
         for (const snap of snapshots) {
             console.log(`📡 [AI ${snap.timeframe}] Triệu tập Hội đồng cho ${snap.symbol} (${snap.timeframe})...`);
-            const signal = await runConsensus(snap);
-            await sendSignalNotification(snap.symbol, `🔭 SOI KÈO KHUNG ${snap.timeframe.toUpperCase()}`, signal, snap.timeframe);
+            const rawSignal = await runConsensus(snap);
+            
+            // TÍNH TOÁN RỦI RO CHI TIẾT
+            const finalSignal = riskManager.calculateFinalSignal(rawSignal, snap.data.price);
+            
+            await telegram.sendSignalNotification(snap.symbol, `🔭 SOI KÈO KHUNG ${snap.timeframe.toUpperCase()}`, finalSignal, snap.timeframe);
         }
     } catch (e) {
         console.error("❌ LỖI TRONG CHU KỲ QUÉT:", e.message);
@@ -36,7 +46,6 @@ bot.hears(/^\/check\s+(\w+)\s+(\w+)$/i, async (ctx) => {
     const rawSymbol = ctx.match[1].toUpperCase().trim();
     const rawTF = ctx.match[2].toLowerCase().trim();
     
-    // Map Symbol và TF
     const symbolMap = { 'BTC': 'BTC/USDT:USDT', 'ETH': 'ETH/USDT:USDT', 'XAU': 'XAU/USDT:USDT' };
     const validTFs = ['30m', '1h', '4h'];
     
@@ -57,7 +66,6 @@ bot.hears(/^\/price\s+(\w+)\s+(\w+)$/i, async (ctx) => {
     const symbolIn = ctx.match[1].toUpperCase();
     const tfIn = ctx.match[2].toLowerCase();
 
-    // Map symbol và tf đúng chuẩn sàn
     const symbolMap = { 
         'BTC': 'BTC/USDT:USDT', 
         'ETH': 'ETH/USDT:USDT', 
@@ -69,27 +77,30 @@ bot.hears(/^\/price\s+(\w+)\s+(\w+)$/i, async (ctx) => {
     const timeframe = tfMap[tfIn];
 
     if (!symbol || !timeframe) {
-        return ctx.reply("⚠️ Sai cú pháp hoặc mã không khả dụng! \nThử lại: `/price XAU 30m`, `/price XAU 1h` hoặc `/price XAU 4h`", { parse_mode: 'Markdown' });
+        return ctx.reply("⚠️ Sai cú pháp hoặc mã không khả dụng! \nThử lại: `/price BTC 1h`, `/price XAU 4h`", { parse_mode: 'Markdown' });
     }
 
     ctx.reply(`📡 Đang lấy dữ liệu REAL-TIME cho ${symbolIn} (${tfIn})...`);
     
     try {
-        const snapshots = await getMarketSnapshot();
+        // FIX: Truyền đúng params để chỉ quét mã + khung cần thiết
+        const snapshots = await getMarketSnapshot(symbolIn, tfIn);
         const snap = snapshots.find(s => s.symbol === symbol && s.timeframe === timeframe);
 
         if (snap) {
             const d = snap.data;
+            const safeFix = (v) => (v !== undefined && v !== null) ? v.toFixed(2) : "N/A";
+
             let msg = `📊 <b>REAL-TIME: ${symbolIn} (${tfIn})</b>\n`;
             msg += `───────────────────\n`;
-            msg += `💰 <b>Giá Hiện Tại:</b> ${d.price.toFixed(2)}\n`;
-            msg += `〽️ <b>RSI (14):</b> ${d.rsi.toFixed(2)}\n`;
+            msg += `💰 <b>Giá Hiện Tại:</b> ${safeFix(d.price)}\n`;
+            msg += `〽️ <b>RSI (14):</b> ${safeFix(d.rsi)}\n`;
             msg += `🔱 <b>EMA Stack:</b>\n`;
-            msg += `  • EMA9: ${d.ema9.toFixed(2)}\n`;
-            msg += `  • EMA21: ${d.ema21.toFixed(2)}\n`;
-            msg += `  • EMA50: ${d.ema50.toFixed(2)}\n`;
-            msg += `  • EMA200: ${d.ema200.toFixed(2)}\n`;
-            msg += `📉 <b>MACD Hist:</b> ${d.macd?.histogram.toFixed(4)}\n`;
+            msg += `  • EMA9: ${safeFix(d.ema9)}\n`;
+            msg += `  • EMA21: ${safeFix(d.ema21)}\n`;
+            msg += `  • EMA50: ${safeFix(d.ema50)}\n`;
+            msg += `  • EMA200: ${safeFix(d.ema200)}\n`;
+            msg += `📉 <b>MACD Hist:</b> ${(d.macd?.histogram !== undefined) ? d.macd.histogram.toFixed(4) : "N/A"}\n`;
             msg += `───────────────────\n`;
             msg += `⏱ <i>Cập nhật: ${new Date().toLocaleTimeString('vi-VN')}</i>`;
             
@@ -102,38 +113,37 @@ bot.hears(/^\/price\s+(\w+)\s+(\w+)$/i, async (ctx) => {
     }
 });
 
-bot.start((ctx) => ctx.reply("🤖 Bot Trading Đa Khung MTF (EMA, RSI, MACD) sẵn sàng. Gõ /check để bắt đầu!"));
+bot.start((ctx) => ctx.reply("🤖 Bot Trading Real-time (EMA, RSI, MACD) sẵn sàng.\nGõ /check BTC 1h để bắt đầu!"));
 
-// Vòng lặp đệ quy 60 phút
-async function startAutoPolling() {
-    try {
-        await performMarketAnalysis();
-    } catch (e) {
-        console.error("❌ LỖI VÒNG LẶP:", e.message);
-    } finally {
-        console.log(`🕒 Quét xong. Đợt quét đa khung kế tiếp sau 60 phút.`);
-        setTimeout(startAutoPolling, 60 * 60 * 1000);
-    }
-}
+// ==================== KHỞI ĐỘNG HỆ THỐNG ====================
+console.log("💎 [1/4] Đang khởi động Bot Trading...");
 
-// Khởi chạy hệ thống ở chế độ THỦ CÔNG (Chỉ phản hồi khi có lệnh /check)
-console.log("💎 [1/5] Đang khởi động Bot Trading (Chế độ Thủ Công)...");
-// startAutoPolling(); // Đã tắt tự động theo lệnh Boss
-
-console.log("💎 [2/5] Đang kết nối Telegram API...");
+console.log("💎 [2/4] Đang kết nối Telegram API...");
 bot.launch().then(() => {
-    console.log("🚀 [3/5] Bot đã ONLINE! Hãy gõ /check trên Telegram để soi kèo MTF.");
+    console.log("🚀 [3/4] Bot đã ONLINE! Hãy gõ /check trên Telegram để soi kèo.");
 }).catch(err => {
     console.error("❌ LỖI KẾT NỐI TELEGRAM:", err.message);
 });
 
-// Xử lý khi app dừng
+// Khởi động WebSocket Real-time
+console.log("💎 [4/4] Khởi động WebSocket Real-time...");
+const wsHandler = new WSHandler();
+wsHandler.start();
+
+// Graceful shutdown cho cả Bot và WebSocket
 process.once('SIGINT', () => {
     console.log("🛑 Nhận lệnh tắt máy (SIGINT)...");
+    wsHandler.stop();
     bot.stop('SIGINT');
 });
+
 process.once('SIGTERM', () => {
     console.log("🛑 Nhận lệnh tắt máy (SIGTERM)...");
+    wsHandler.stop();
     bot.stop('SIGTERM');
 });
-console.log("💎 [4/5] Hệ thống đã ONLINE 100%!");
+
+console.log("✅ Bot Trading Real-time WebSocket đã ONLINE!");
+console.log("   • Lắng nghe nến đóng 1H của (ĐỘC TÔN) XAU");
+console.log("   • Tự động chạy AI khi có nến mới");
+console.log("   • Gửi signal qua Telegram ngay lập tức");

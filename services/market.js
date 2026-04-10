@@ -44,13 +44,15 @@ async function getMarketSnapshot(targetSymbol = null, targetTimeframe = null) {
             const candles = await fetchOHLCV(asset.exchange, asset.symbol, tf, 1000);
             console.log(`📊 Đang quét ${asset.symbol} (${tf})... Dữ liệu: ${candles.length} nến.`);
             
-            if (candles && candles.length >= 50) { 
+            if (candles && candles.length >= 200) { 
                 const indicators = calculateIndicators(candles);
                 results.push({
                     symbol: asset.symbol,
                     timeframe: tf,
                     data: indicators
                 });
+            } else {
+                console.warn(`⚠️ BỎ QUA ${asset.symbol} (${tf}): Chỉ lấy được ${candles?.length || 0} nến (Yêu cầu >= 200).`);
             }
         }
     }

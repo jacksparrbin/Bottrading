@@ -1,12 +1,12 @@
-const { Telegraf } = require('telegraf');
 require('dotenv').config();
 
-const bot = new Telegraf(process.env.TELEGRAM_BOT_TOKEN);
+let bot = null;
 const chatId = process.env.TELEGRAM_CHAT_ID;
 
-/**
- * Hàm lọc các ký tự độc hại gây lỗi Telegram (HTML Parse Error)
- */
+function init(botInstance) {
+    bot = botInstance;
+}
+
 function escapeHTML(str) {
     if (!str) return "";
     return String(str).replace(/[&<>"']/g, function(m) {
@@ -21,35 +21,57 @@ function escapeHTML(str) {
 }
 
 /**
- * Gửi thông báo kèo/báo cáo về Telegram với giao diện LUXURY
+ * Gửi thông báo Signal CHI TIẾT (Entry/TP/SL)
  */
 async function sendSignalNotification(symbol, status, signal, timeframe = "N/A") {
-    let message = `🚀 <b>${escapeHTML(status.toUpperCase())}</b>\n`;
-    message += `───────────────────\n`;
-    message += `💰 <b>MÃ GIAO DỊCH:</b> <code>${symbol}</code>\n`;
-    message += `⏱ <b>KHUNG THỜI GIAN:</b> <code>${timeframe.toUpperCase()}</code>\n`;
-    message += `🔥 <b>ĐỒNG THUẬN AI: ${signal.count || 0}/4 CHUYÊN GIA</b>\n\n`;
+    if (!bot) return console.error("❌ [TELEGRAM] Bot chưa được khởi tạo!");
 
-    signal.experts.forEach((exp) => {
-        message += `👤 <b>${exp.name}:</b> ${exp.error ? '❌ LỖI ❌' : escapeHTML(exp.action)}\n`;
-        if (exp.error) {
-            message += `💬 <b>Lý do:</b> <i>${escapeHTML(exp.reason || 'Sàn không phản hồi')}</i>\n\n`;
-        } else {
-            if (exp.action !== 'NEUTRAL') {
-                message += `📍 <b>Entry:</b> ${exp.entry} | 🎯 <b>TP:</b> ${exp.tp} | 🛑 <b>SL:</b> ${exp.sl}\n`;
-            }
-            message += `💬 <b>Reason:</b> <i>${escapeHTML(exp.reason)}</i>\n\n`;
-        }
-    });
+    const direction = signal.action === 'LONG' ? '🔥 LONG' : '📉 SHORT';
+    const emoji = signal.action === 'LONG' ? '🟢' : '🔴';
 
-    message += `───────────────────\n`;
-    message += `🛡 <b>DYOR:</b> Quản lý vốn chặt chẽ!`;
+    if (signal.action === 'NEUTRAL') {
+        let msg = `🛰 <b>${escapeHTML(status)}</b>\n`;
+        msg += `───────────────────\n`;
+        msg += `💰 <b>Mã</b>: <code>${symbol}</code> (${timeframe})\n`;
+        msg += `⚪ <b>Trạng thái</b>: NEUTRAL\n`;
+        msg += `🔍 <b>Lý do</b>: <i>${escapeHTML(signal.reason)}</i>\n`;
+        msg += `───────────────────`;
+        return await bot.telegram.sendMessage(chatId, msg, { parse_mode: 'HTML' });
+    }
+
+    let message = `
+${emoji} <b>${symbol} ${timeframe.toUpperCase()}</b> ${direction} ${emoji}
+
+📍 <b>Entry (Grok)</b>: <code>${signal.finalEntry || 'Market Price'}</code>
+🎯 <b>Take Profit</b>: <code>${signal.finalTP}</code>
+🛑 <b>Stop Loss</b>: <code>${signal.finalSL}</code>
+
+💰 <b>Position Size</b>: <code>${signal.positionSizeUSDT} USDT</code> (Lev ${signal.leverage}x)
+📊 <b>Risk</b>: <code>${signal.riskPercent}%</code>
+🔍 <b>Lý do</b>: <i>${escapeHTML(signal.reason || signal.type)}</i>
+
+${signal.experts ? signal.experts.map(e => `👤 <b>${e.name}:</b> ${escapeHTML(e.action)}`).join('\n') : ''}
+
+⏱ <i>${new Date().toLocaleString('vi-VN')}</i>
+
+#${symbol.replace(/[^a-zA-Z]/g, '')} #Futures #AISniper
+    `.trim();
 
     try {
         await bot.telegram.sendMessage(chatId, message, { parse_mode: 'HTML' });
+        console.log(`✅ Đã gửi Signal chi tiết cho ${symbol}`);
     } catch (e) {
-        console.error("❌ [TELEGRAM ERROR] Không gửi được tin nhắn:", e.message);
+        console.error("❌ [TELEGRAM ERROR] Lỗi gửi Signal:", e.message);
     }
 }
 
-module.exports = { sendSignalNotification };
+async function sendCustomMessage(text) {
+    if (!bot) return;
+    try {
+        await bot.telegram.sendMessage(chatId, text, { parse_mode: 'HTML' });
+    } catch (e) {
+        console.error('❌ [TELEGRAM] Lỗi gửi Custom Message:', e.message);
+    }
+}
+
+module.exports = { init, sendSignalNotification, sendCustomMessage };
